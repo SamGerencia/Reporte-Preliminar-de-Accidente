@@ -933,7 +933,7 @@ function App() {
         <ErroresCtx.Provider value={intento ? faltantes : {}}>
         <section className="relative space-y-5 rounded-3xl bg-white/80 p-5 shadow-lg ring-1 ring-pino-900/5 backdrop-blur">
           <Campo n="1" label="Eco">
-            <input className={inputCls} inputMode="numeric" placeholder="Ej. 14516" value={f.eco} onChange={e=>set("eco", e.target.value)} />
+            <input className={inputCls} inputMode="numeric" placeholder="Ej. 14567" value={f.eco} onChange={e=>set("eco", e.target.value)} />
           </Campo>
 
           <Campo n="2" label="Línea">
@@ -992,7 +992,7 @@ function App() {
           </Campo>
 
           <Campo n="5" label="Ubicación">
-            <input className={inputCls} placeholder="Ej. Preferida Tulancingo" value={f.ubicacion} onChange={e=>set("ubicacion", e.target.value)} />
+            <input className={inputCls} placeholder="Ej. Entronque Aut. México-Pachuca Km 128+866" value={f.ubicacion} onChange={e=>set("ubicacion", e.target.value)} />
           </Campo>
 
           <Campo n="6" label="Reporta">
