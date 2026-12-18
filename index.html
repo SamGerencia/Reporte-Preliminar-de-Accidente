@@ -219,7 +219,40 @@ function Select({ value, onChange, children, placeholder }) {
 /* Texto con botón rápido "N/A" para cuando no hay datos */
 /* ---------- Conexión con la hoja ---------- */
 const ENLACE_APP = location.origin + location.pathname;
-const enlaceTomar = folio => `${ENLACE_APP}?tomar=${encodeURIComponent(folio)}`;
+const enlaceTomar = (folio, base) => `${ENLACE_APP}?tomar=${encodeURIComponent(folio)}` + (base ? `&base=${encodeURIComponent(base)}` : "");
+
+/* ---------- "Tomar reporte" sin internet: se guarda en el celular y se registra al haber señal ---------- */
+const CLAVE_TOMAS = "preliminar_tomas_pendientes_v1";       // [{folio, gestor, hora}]
+const CLAVE_TOMAS_RES = "preliminar_tomas_resultado_v1";    // {folio: {ok, tomadoPor, horaTomado}}
+const leerLS = (k, def) => { try { return JSON.parse(localStorage.getItem(k) || "") || def; } catch { return def; } };
+const guardarLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const tomasPendientes = () => leerLS(CLAVE_TOMAS, []);
+const horaCorta = iso => { try { return new Date(iso).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }); } catch { return ""; } };
+function encolarToma(folio, gestor) {
+  const hora = new Date().toISOString();
+  guardarLS(CLAVE_TOMAS, [...tomasPendientes().filter(t => t.folio !== folio), { folio, gestor, hora }]);
+  return hora;
+}
+let _subiendoTomas = null;
+function sincronizarTomas(alCambiar) {
+  if (_subiendoTomas) return _subiendoTomas;
+  _subiendoTomas = (async () => {
+    if (!SHEETS_URL || navigator.onLine === false) return;
+    for (const t of tomasPendientes()) {
+      try {
+        const r = await enviarHoja({ accion: "tomar", folio: t.folio, gestor: t.gestor, hora: t.hora }, 30000);
+        if (!r || (!r.ok && !r.ya)) continue;              // p. ej. el reporte aún no llega a la hoja: se reintenta después
+        const res = leerLS(CLAVE_TOMAS_RES, {});
+        res[t.folio] = r.ok ? { ok: true, tomadoPor: t.gestor, horaTomado: r.horaTomado || horaCorta(t.hora) }
+                            : { ok: r.tomadoPor === t.gestor, tomadoPor: r.tomadoPor, horaTomado: r.horaTomado };
+        guardarLS(CLAVE_TOMAS_RES, res);
+        guardarLS(CLAVE_TOMAS, tomasPendientes().filter(x => x.folio !== t.folio));
+        alCambiar && alCambiar();
+      } catch { break; }                                    // sin conexión: se reintenta solo más tarde
+    }
+  })().catch(() => {}).finally(() => { _subiendoTomas = null; });
+  return _subiendoTomas;
+}
 async function enviarHoja(datos, ms = 60000) {
   const c = new AbortController(); const t = setTimeout(() => c.abort(), ms);
   try {
@@ -399,53 +432,126 @@ const EstadoInforme = ({ reg }) => {
 };
 
 
-/* ---------- Pantalla del gestor: tomar el reporte (se abre con ?tomar=FOLIO) ---------- */
-function Tomar({ folio, notificar }) {
+/* ---------- Pantalla del gestor: tomar el reporte (se abre con ?tomar=FOLIO&base=BASE) ---------- */
+function Tomar({ folio, baseLiga, notificar }) {
   const [cargando, setCargando] = useState(true);
   const [r, setR] = useState(null);
   const [error, setError] = useState("");
+  const [sinRed, setSinRed] = useState(false);
   const [sel, setSel] = useState("");
   const [tomando, setTomando] = useState(false);
   const [mio, setMio] = useState(false);
+  const [, setTick] = useState(0);
+  const refrescar = () => setTick(x => x + 1);
+  const pendiente = tomasPendientes().find(t => t.folio === folio);
+  const resultado = leerLS(CLAVE_TOMAS_RES, {})[folio];
+
+  const base = (r && r.base) || baseLiga || "";
+  const gestores = (BASES[base] || {}).gestores || [];
+  useEffect(() => { if (gestores.length === 1 && !sel) setSel(gestores[0]); }, [base]);
 
   const cargar = async () => {
-    setCargando(true); setError("");
+    setCargando(true); setError(""); setSinRed(false);
     try {
       if (!folio) throw new Error("La liga no trae un folio válido.");
+      if (navigator.onLine === false) throw Object.assign(new Error("red"), { red: true });
+      await sincronizarTomas(refrescar);
       const res = await consultarHoja({ accion: "consultar", folio });
       if (!res || !res.ok) throw new Error((res && res.error) || "No se encontró el reporte.");
       setR(res);
-      const g = (BASES[res.base] || {}).gestores || [];
-      if (g.length === 1) setSel(g[0]);
+      const hecho = leerLS(CLAVE_TOMAS_RES, {})[folio];
+      if (hecho && hecho.ok && res.tomadoPor && res.tomadoPor === hecho.tomadoPor) setMio(true);
     } catch (e) {
-      setError(navigator.onLine === false ? "Sin conexión. Para tomar el reporte se necesita internet." : String((e && e.message) || e));
+      const red = (e && e.red) || navigator.onLine === false || (e && e.name === "TypeError");
+      setSinRed(!!red);
+      setError(red ? "" : String((e && e.message) || e));
     } finally { setCargando(false); }
   };
-  useEffect(() => { cargar(); }, []);
+  useEffect(() => {
+    cargar();
+    const enl = () => sincronizarTomas(refrescar).then(() => cargar());
+    window.addEventListener("online", enl);
+    return () => window.removeEventListener("online", enl);
+  }, []);
 
+  // Sin señal (o si falla la conexión al tomar): se guarda en el celular con la hora exacta
+  const tomarSinRed = () => {
+    const hora = encolarToma(folio, sel);
+    setMio(true); refrescar();
+    notificar("ok", `Guardado a las ${horaCorta(hora)}. Se registra en la hoja en cuanto haya señal.`);
+  };
   const tomar = async () => {
     if (!sel) { notificar("error", "Selecciona quién lo atiende."); return; }
+    if (sinRed || navigator.onLine === false) { tomarSinRed(); return; }
     setTomando(true);
     try {
-      const res = await enviarHoja({ accion: "tomar", folio, gestor: sel }, 30000);
+      const res = await enviarHoja({ accion: "tomar", folio, gestor: sel, hora: new Date().toISOString() }, 30000);
       if (res && res.ok) { setR(p => ({ ...p, estatus: "Tomado", tomadoPor: sel, horaTomado: res.horaTomado })); setMio(true); }
       else if (res && res.ya) { setR(p => ({ ...p, tomadoPor: res.tomadoPor, horaTomado: res.horaTomado, folioAcc: res.folioAcc || p.folioAcc })); notificar("error", "Otro gestor lo tomó antes."); }
       else throw new Error((res && res.error) || "No se pudo registrar");
     } catch (e) {
-      notificar("error", navigator.onLine === false ? "Sin conexión. Intenta de nuevo con señal." : "No se pudo tomar el reporte. Intenta de nuevo.");
+      tomarSinRed();   // la señal se cayó al tomarlo: queda guardado y se registra solo
     } finally { setTomando(false); }
   };
-  const avisarGrupo = () => compartirTexto(`*${folio}* (Eco ${r.eco}, Base ${r.base}) lo atiende *${r.tomadoPor}*.`, null, notificar);
+  const avisarGrupo = (quien) => compartirTexto(`*${folio}*${r && r.eco ? ` (Eco ${r.eco}, Base ${base})` : base ? ` (Base ${base})` : ""} lo atiende *${quien}*.`, null, notificar);
 
-  if (cargando) return <div className="flex items-center justify-center gap-2 rounded-3xl bg-white p-8 text-sm font-semibold text-pino-900 shadow-lg"><Spinner />Buscando el reporte…</div>;
-  if (error) return (
-    <div className="rounded-3xl bg-white p-6 text-center shadow-lg">
-      <p className="text-sm font-semibold text-red-600">{error}</p>
-      <button onClick={cargar} className="mt-4 w-full rounded-2xl bg-esmeralda-600 py-3.5 font-bold text-white">Intentar de nuevo</button>
+  const BotonInforme = ({ principal }) => (
+    <a href={URL_ACCIDENTE} className={principal
+      ? "block rounded-2xl bg-esmeralda-600 py-4 text-center text-[15px] font-bold text-white shadow-lg shadow-esmeralda-600/30"
+      : "block rounded-2xl border-2 border-pino-800/20 bg-white py-3.5 text-center text-[15px] font-semibold text-pino-800"}>Levantar Informe de Accidente</a>
+  );
+  const ListaGestores = () => (
+    <div className="space-y-2.5">
+      <p className="flex items-center gap-2 text-[13px] font-semibold text-pino-900"><span className="grid h-5 w-5 place-items-center rounded-full bg-pino-800 text-[11px] text-white">1</span>¿Quién lo atiende?{base ? ` (gestores de Base ${base})` : ""}</p>
+      {gestores.map(g => (
+        <button key={g} type="button" onClick={()=>setSel(g)}
+          className={"flex w-full items-center gap-3 rounded-2xl bg-white px-4 py-3 text-left text-[15px] font-semibold text-pino-900 " + (sel === g ? "ring-2 ring-esmeralda-600" : "ring-1 ring-esmeralda-100")}>
+          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 border-esmeralda-600">{sel === g && <span className="h-2.5 w-2.5 rounded-full bg-esmeralda-600"></span>}</span>{g}
+        </button>
+      ))}
+      <button onClick={tomar} disabled={tomando} className="mt-1 flex w-full items-center justify-center gap-2 rounded-2xl bg-esmeralda-600 py-4 text-[15px] font-bold text-white shadow-lg shadow-esmeralda-600/30 disabled:opacity-60">
+        {tomando && <Spinner />}{tomando ? "Registrando…" : "Tomar este reporte"}
+      </button>
+      <p className="text-center text-xs leading-snug text-gray-500">{sinRed ? "Sin señal: se guarda en tu celular con la hora de ahora y se registra solo en la hoja cuando haya conexión." : "Al tomarlo se registra en la hoja tu nombre y la hora, y los demás gestores ven que ya está atendido."}</p>
     </div>
   );
 
-  const gestores = (BASES[r.base] || {}).gestores || [];
+  if (cargando) return <div className="flex items-center justify-center gap-2 rounded-3xl bg-white p-8 text-sm font-semibold text-pino-900 shadow-lg"><Spinner />Buscando el reporte…</div>;
+
+  // Ya lo tomó este celular sin señal: pendiente de registrar o ya registrado
+  if (pendiente || (mio && !r) || (resultado && !r)) {
+    const t = pendiente || {};
+    const conflicto = resultado && !resultado.ok;
+    return (
+      <div className="space-y-4">
+        <div className={"rounded-3xl p-5 shadow-lg " + (conflicto ? "bg-amber-50 ring-2 ring-amber-400" : "bg-white ring-1 ring-pino-900/5")}>
+          <p className="break-all text-sm font-bold text-pino-900">Folio {folio}</p>
+          {pendiente && <p className="mt-2 text-[15px] font-bold text-pino-900">Lo tomaste a las {horaCorta(t.hora)}</p>}
+          {pendiente && <p className="mt-1 text-[13px] leading-snug text-amber-800">{t.gestor} · pendiente de registrar en la hoja. Se registra solo en cuanto haya señal; no necesitas esperar.</p>}
+          {!pendiente && resultado && !conflicto && <p className="mt-2 text-[15px] font-bold text-pino-900">Registrado: lo tomó {resultado.tomadoPor}{resultado.horaTomado ? ` a las ${resultado.horaTomado}` : ""}</p>}
+          {conflicto && <p className="mt-2 text-[14px] font-bold text-amber-800">Otro gestor lo tomó antes: {resultado.tomadoPor}{resultado.horaTomado ? ` a las ${resultado.horaTomado}` : ""}. Comunícate con él antes de levantar el informe.</p>}
+          {sinRed && <p className="mt-2 text-xs text-gray-500">Los datos del reporte (operador, celular, ubicación) están en el mensaje de WhatsApp.</p>}
+        </div>
+        {!conflicto && <BotonInforme principal />}
+        {!conflicto && <button onClick={()=>avisarGrupo(t.gestor || (resultado && resultado.tomadoPor))} className="w-full rounded-2xl border-2 border-pino-800/20 bg-white py-3.5 text-[15px] font-semibold text-pino-800">Avisar al grupo que lo atiendo</button>}
+      </div>
+    );
+  }
+
+  if (sinRed || error) return (
+    <div className="space-y-5">
+      <div className="rounded-3xl bg-white p-5 shadow-lg ring-1 ring-pino-900/5">
+        <p className="break-all text-sm font-bold text-pino-900">Folio {folio || "—"}</p>
+        <p className={"mt-2 text-sm font-semibold " + (sinRed ? "text-amber-700" : "text-red-600")}>{sinRed ? "Sin conexión. Puedes tomar el reporte de todos modos: se registra solo cuando haya señal." : error}</p>
+        {sinRed && <p className="mt-1 text-xs text-gray-500">Los datos del reporte (operador, celular, ubicación) están en el mensaje de WhatsApp.</p>}
+        <button onClick={cargar} className="mt-3 w-full rounded-xl border border-gray-200 py-2.5 text-sm font-semibold text-gray-600">Intentar de nuevo</button>
+      </div>
+      {folio && gestores.length > 0 && <ListaGestores />}
+      {folio && sinRed && !gestores.length && <p className="text-center text-xs text-gray-500">Esta liga no trae la base. Cuando haya señal podrás elegir quién lo atiende.</p>}
+      <BotonInforme />
+    </div>
+  );
+
   const fila = (l, v) => v ? <p className="break-words text-[14px] leading-relaxed text-gray-800"><b className="text-pino-900">{l}</b> {v}</p> : null;
   const tomado = !!r.tomadoPor;
 
@@ -476,23 +582,14 @@ function Tomar({ folio, notificar }) {
             <p className="mt-1 text-[13px] leading-snug text-gray-700">{mio ? `${r.tomadoPor} · ya quedó registrado en la hoja.` : <>Lo tomó <b className="text-pino-900">{r.tomadoPor}</b>{r.horaTomado ? ` a las ${r.horaTomado}` : ""}. Así nadie lo toma dos veces; si necesitas apoyar, comunícate con él.</>}</p>
             {r.folioAcc && <p className="mt-2 inline-block rounded-full bg-esmeralda-100 px-3 py-1 text-xs font-bold text-pino-900">Informe de Accidente: {r.folioAcc}</p>}
           </div>
-          {mio && <a href={URL_ACCIDENTE} className="block rounded-2xl bg-esmeralda-600 py-4 text-center text-[15px] font-bold text-white shadow-lg shadow-esmeralda-600/30">Levantar Informe de Accidente</a>}
-          {mio && <button onClick={avisarGrupo} className="w-full rounded-2xl border-2 border-pino-800/20 bg-white py-3.5 text-[15px] font-semibold text-pino-800">Avisar al grupo que lo atiendo</button>}
+          {mio && <BotonInforme principal />}
+          {mio && <button onClick={()=>avisarGrupo(r.tomadoPor)} className="w-full rounded-2xl border-2 border-pino-800/20 bg-white py-3.5 text-[15px] font-semibold text-pino-800">Avisar al grupo que lo atiendo</button>}
         </div>
       ) : (
-        <div className="space-y-2.5">
-          <p className="flex items-center gap-2 text-[13px] font-semibold text-pino-900"><span className="grid h-5 w-5 place-items-center rounded-full bg-pino-800 text-[11px] text-white">1</span>¿Quién lo atiende? (gestores de Base {r.base})</p>
-          {gestores.map(g => (
-            <button key={g} type="button" onClick={()=>setSel(g)}
-              className={"flex w-full items-center gap-3 rounded-2xl bg-white px-4 py-3 text-left text-[15px] font-semibold text-pino-900 " + (sel === g ? "ring-2 ring-esmeralda-600" : "ring-1 ring-esmeralda-100")}>
-              <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 border-esmeralda-600">{sel === g && <span className="h-2.5 w-2.5 rounded-full bg-esmeralda-600"></span>}</span>{g}
-            </button>
-          ))}
-          <button onClick={tomar} disabled={tomando} className="mt-1 flex w-full items-center justify-center gap-2 rounded-2xl bg-esmeralda-600 py-4 text-[15px] font-bold text-white shadow-lg shadow-esmeralda-600/30 disabled:opacity-60">
-            {tomando && <Spinner />}{tomando ? "Registrando…" : "Tomar este reporte"}
-          </button>
-          <p className="text-center text-xs leading-snug text-gray-500">Al tomarlo se registra en la hoja tu nombre y la hora, y los demás gestores ven que ya está atendido.</p>
-        </div>
+        <>
+          <ListaGestores />
+          <BotonInforme />
+        </>
       )}
     </div>
   );
@@ -525,6 +622,7 @@ function App() {
   const [procVideo, setProcVideo] = useState(null);
   const [reloj, setReloj] = useState(new Date());
   const entradaVideos = useRef(null);
+  const baseLiga = useMemo(() => new URLSearchParams(location.search).get("base") || "", []);
   const folioTomar = useMemo(() => new URLSearchParams(location.search).has("tomar") ? normalizarFolio(new URLSearchParams(location.search).get("tomar") || "") || "__invalido__" : "", []);
   const refrescar = async () => { try { setInformes(await idbTodos()); } catch {} };
   const subirAhora = () => {
@@ -543,14 +641,14 @@ function App() {
       if (!vivo) return;
       setInformes(l);
       if (!folioTomar && l.some(x => !x.whatsapp)) setVerPendientes(true);
-      sincronizar(refrescar);
+      sincronizar(refrescar); sincronizarTomas();
     })();
-    const enl = () => { setEnLinea(true); sincronizar(refrescar); };
+    const enl = () => { setEnLinea(true); sincronizar(refrescar); sincronizarTomas(); };
     const fue = () => setEnLinea(false);
     const vis = () => { if (document.visibilityState === "visible") sincronizar(refrescar); };
     window.addEventListener("online", enl); window.addEventListener("offline", fue);
     document.addEventListener("visibilitychange", vis);
-    const t = setInterval(() => sincronizar(refrescar), 60000);
+    const t = setInterval(() => { sincronizar(refrescar); sincronizarTomas(); }, 60000);
     const r = setInterval(() => setReloj(new Date()), 20000);
     return () => { vivo = false; clearInterval(t); clearInterval(r); window.removeEventListener("online", enl); window.removeEventListener("offline", fue); document.removeEventListener("visibilitychange", vis); };
   }, []);
@@ -588,7 +686,7 @@ function App() {
       v("Fecha y hora del reporte:", fecha),
       ...(fotos.length ? [v("Fotografías:", `${fotos.length} adjunta${fotos.length > 1 ? "s" : ""}`)] : []),
       ...(videos.length ? [v("Videos:", `${videos.length} adjunto${videos.length > 1 ? "s" : ""}`)] : []),
-      "", `*Gestor, para tomar este reporte:* ${enlaceTomar(fol)}`
+      "", `*Gestor, para tomar este reporte:* ${enlaceTomar(fol, f.base)}`
     ].join("\n");
   };
   const exigirGuardado = () => {
@@ -793,7 +891,7 @@ function App() {
     <div className={contenedor}>
       {Encabezado}
       <main className="space-y-5 bg-gray-50 px-4 pt-5">
-        <Tomar folio={folioTomar === "__invalido__" ? "" : folioTomar} notificar={notificar} />
+        <Tomar folio={folioTomar === "__invalido__" ? "" : folioTomar} baseLiga={baseLiga} notificar={notificar} />
         {Pie}
       </main>
       {Toast}
@@ -970,7 +1068,7 @@ function App() {
             {filasB.map(([l, v], i) => (
               <p key={i} className="whitespace-pre-wrap break-words"><b className="font-bold text-pino-900">{l.trim()}</b> {v ? v : <span className="text-gray-300">—</span>}</p>
             ))}
-            {folio && <p className="pt-2 break-words"><b className="font-bold text-pino-900">Gestor, para tomar este reporte:</b> <span className="text-esmeralda-600">{enlaceTomar(folio)}</span></p>}
+            {folio && <p className="pt-2 break-words"><b className="font-bold text-pino-900">Gestor, para tomar este reporte:</b> <span className="text-esmeralda-600">{enlaceTomar(folio, f.base)}</span></p>}
           </div>
         </section>
 
