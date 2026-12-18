@@ -58,11 +58,12 @@ tailwind.config = { theme: { extend: { colors: {
 <script>
   (function(){
     var av = document.getElementById('aviso-app');
-    if (new URLSearchParams(location.search).has('tomar')) { av.remove(); return; }
+    var q = new URLSearchParams(location.search);
+    if (q.has('tomar') || q.has('directo')) { av.remove(); return; }
     document.body.style.overflow = 'hidden';
     document.getElementById('aviso-si').onclick = function(){ av.remove(); document.body.style.overflow = ''; };
-    document.getElementById('aviso-acc').onclick = function(){ location.href = 'https://samgerencia.github.io/Informe-de-Accidente/'; };
-    document.getElementById('aviso-seg').onclick = function(){ location.href = 'https://samgerencia.github.io/Informe-para-solicitar-folio-de-seguridad/'; };
+    document.getElementById('aviso-acc').onclick = function(){ location.href = 'https://samgerencia.github.io/Informe-de-Accidente/?directo=1'; };
+    document.getElementById('aviso-seg').onclick = function(){ location.href = 'https://samgerencia.github.io/Informe-para-solicitar-folio-de-seguridad/?directo=1'; };
   })();
 </script>
 
@@ -73,7 +74,7 @@ const { useState, useMemo, useRef, useEffect } = React;
 // URL del Apps Script de la hoja REPORTES PRELIMINARES (se pega aquí al implementar el script)
 const SHEETS_URL = "https://script.google.com/macros/s/AKfycbzvNPOqjeqF4l0R7m_Km-UNq9uW8nRByw6ZaBOJLmySg2Bg0J9Ay7QAQ4HGNFyDY5c6/exec";
 
-const URL_ACCIDENTE = "https://samgerencia.github.io/Informe-de-Accidente/";
+const URL_ACCIDENTE = "https://samgerencia.github.io/Informe-de-Accidente/?directo=1";
 const TITULO = "Reporte Preliminar de Accidente";
 const LINEAS = ["ABC","Aguacaliente","Águila","Altamar","Anahuac","Centro Norte","Conexión","Costeños","Élite","Este","Frontera","Frontera (Gerencia Tamaulipas)","Frontera Este","Futura","Futura Noreste","Futura Poblanos","Golfo","Nayar","Noreste","Oriente","Pacífico Base GDL","Pacífico Base Tepic","Rápidos Cuauhtémoc","Rojo de los Altos","Tepatitlán","Valle de Guadiana"];
 // Base → estados que cubre y gestores que la atienden
