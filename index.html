@@ -91,6 +91,13 @@ const BASES = {
 };
 const OTRO = "__otro__";
 const MAX_FOTOS = 3;
+// Celular: solo 10 dígitos, sin espacios, signos ni clave de país (+52 / 52 / 521 se quitan solos)
+const limpiarCel = v => {
+  let d = String(v || "").replace(/\D/g, "");
+  if (d.length > 10 && d.startsWith("521")) d = d.slice(3);
+  else if (d.length > 10 && d.startsWith("52")) d = d.slice(2);
+  return d.slice(0, 10);
+};
 const iniciales = n => n.split(" ").filter(w => w.length > 2).slice(0, 2).map(w => w[0]).join("").toUpperCase();
 const prepararFoto = (archivo) => new Promise((ok, mal) => {
   const url = URL.createObjectURL(archivo);
@@ -704,12 +711,12 @@ function App() {
     const m = [];
     if (!f.operador.trim()) m.push("el nombre del Operador1");
     if (!f.claveOp1.trim()) m.push("la clave del Operador1");
-    if (f.celOp1.replace(/\D/g, "").length < 10) m.push("el celular del Operador1 (10 dígitos)");
+    if (!/^\d{10}$/.test(f.celOp1)) m.push("el celular del Operador1 (10 dígitos, sin espacios ni +52)");
     let falta2 = false;
     if (f.conOperador2) {
       if (!f.operador2.trim()) { m.push("el nombre del Operador2"); falta2 = true; }
       if (!f.claveOp2.trim()) { m.push("la clave del Operador2"); falta2 = true; }
-      if (f.celOp2.replace(/\D/g, "").length < 10) { m.push("el celular del Operador2 (10 dígitos)"); falta2 = true; }
+      if (!/^\d{10}$/.test(f.celOp2)) { m.push("el celular del Operador2 (10 dígitos, sin espacios ni +52)"); falta2 = true; }
     }
     if (m.length) faltantes["4"] = "Falta " + m.join(", ").replace(/, ([^,]*)$/, " y $1") + (falta2 ? " (o quita el Operador2 si no hubo)" : "");
   }
@@ -969,7 +976,7 @@ function App() {
             <span className="mt-2 block text-xs font-semibold text-gray-500">Clave de Op.</span>
             <input className={inputCls} inputMode="numeric" placeholder="Clave de Op." value={f.claveOp1} onChange={e=>set("claveOp1", e.target.value)} />
             <span className="mt-2 block text-xs font-semibold text-gray-500">Celular</span>
-            <input className={inputCls} type="tel" inputMode="tel" placeholder="10 dígitos" value={f.celOp1} onChange={e=>set("celOp1", e.target.value)} />
+            <input className={inputCls} type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off" placeholder="10 dígitos, sin espacios ni +52" value={f.celOp1} onChange={e=>set("celOp1", limpiarCel(e.target.value))} />
             {f.conOperador2 ? (
               <div className="mt-2 space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -981,7 +988,7 @@ function App() {
                 <span className="mt-2 block text-xs font-semibold text-gray-500">Clave de Op.</span>
                 <input className={inputCls} inputMode="numeric" placeholder="Clave de Op." value={f.claveOp2} onChange={e=>set("claveOp2", e.target.value)} />
                 <span className="mt-2 block text-xs font-semibold text-gray-500">Celular</span>
-                <input className={inputCls} type="tel" inputMode="tel" placeholder="10 dígitos" value={f.celOp2} onChange={e=>set("celOp2", e.target.value)} />
+                <input className={inputCls} type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off" placeholder="10 dígitos, sin espacios ni +52" value={f.celOp2} onChange={e=>set("celOp2", limpiarCel(e.target.value))} />
               </div>
             ) : (
               <button type="button" onClick={()=>set("conOperador2", true)}
