@@ -62,8 +62,8 @@ tailwind.config = { theme: { extend: { colors: {
     if (q.has('tomar') || q.has('directo')) { av.remove(); return; }
     document.body.style.overflow = 'hidden';
     document.getElementById('aviso-si').onclick = function(){ av.remove(); document.body.style.overflow = ''; };
-    document.getElementById('aviso-acc').onclick = function(){ location.href = 'https://samgerencia.github.io/Informe-de-Accidente/?directo=1'; };
-    document.getElementById('aviso-seg').onclick = function(){ location.href = 'https://samgerencia.github.io/Informe-para-solicitar-folio-de-seguridad/?directo=1'; };
+    document.getElementById('aviso-acc').onclick = function(){ location.href = 'https://samgerencia.github.io/Informe-de-Accidente/?rojo=1'; };
+    document.getElementById('aviso-seg').onclick = function(){ location.href = 'https://samgerencia.github.io/Informe-para-solicitar-folio-de-seguridad/'; };
   })();
 </script>
 
