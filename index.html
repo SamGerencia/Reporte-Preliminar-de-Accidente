@@ -43,10 +43,12 @@ tailwind.config = { theme: { extend: { colors: {
   #aviso-app .av-icono{display:inline-block;animation:avLate 1.1s infinite}
   @keyframes avLate{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}
   @media (prefers-reduced-motion: reduce){#aviso-app .av-icono{animation:none}}
+  #aviso-app{overflow-y:auto}
+  @media (max-height:700px){#aviso-app{align-items:flex-start}}
   #aviso-app button{display:block;width:100%;margin-top:10px;padding:12px;border-radius:9px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit}
 </style>
 <div id="aviso-app" role="dialog" aria-modal="true">
-  <div class="av-caja">
+  <div class="av-caja" id="aviso-paso1">
     <span class="av-icono"><svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L2 20h20L12 3z"/><path d="M12 10v4"/><path d="M12 17.5v.01"/></svg></span>
     <p style="margin:8px 0 4px;font-size:16px;font-weight:700">¿Estás seguro de que vas a generar un</p>
     <p style="margin:0 0 14px;font-size:22px;font-weight:700;line-height:1.25">REPORTE PRELIMINAR DE ACCIDENTE?</p>
@@ -54,16 +56,44 @@ tailwind.config = { theme: { extend: { colors: {
     <button type="button" id="aviso-acc" style="background:transparent;color:#fff;border:1.5px solid #fff">No, llévame a Informe de Accidente</button>
     <button type="button" id="aviso-seg" style="background:transparent;color:#fff;border:1.5px solid #fff">No, llévame a folio de seguridad</button>
   </div>
+  <!-- Filtro: confirma que de verdad requiere a un gestor (evita que lo usen para Folio de Seguridad) -->
+  <div id="aviso-filtro" style="display:none;width:100%;max-width:380px;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 20px 40px rgba(0,0,0,.4);text-align:left">
+    <div style="background:#FACC15;padding:14px 18px;display:flex;align-items:center;gap:12px">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#1F1300" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex:none" aria-hidden="true"><path d="M12 3L2 20h20L12 3z"/><path d="M12 10v4"/><path d="M12 17.5v.01"/></svg>
+      <div>
+        <p style="margin:0;font-size:20px;font-weight:800;color:#1F1300;letter-spacing:.02em">ALTO · LEE ANTES DE CONTINUAR</p>
+        <p style="margin:2px 0 0;font-size:13px;font-weight:600;color:#3D2A00">Este reporte manda alerta y correo a los gestores</p>
+      </div>
+    </div>
+    <div style="padding:16px 16px 18px">
+      <p style="margin:0 0 12px;font-size:19px;font-weight:800;color:#163F5E;text-align:center;line-height:1.3">¿Esto realmente requiere que un gestor atienda?</p>
+      <div style="border:2px solid #C2570C;border-radius:14px;padding:12px 14px;background:#FFF7ED">
+        <p style="margin:0;font-size:15px;font-weight:800;color:#9A3412">SÍ · Accidente vial</p>
+        <p style="margin:4px 0 0;font-size:13px;color:#431407;line-height:1.45">Choque, alcance, volcadura, salida del camino, atropello, incendio, o hay otro vehículo, personas lesionadas o autoridad.</p>
+        <button type="button" id="filtro-si" style="background:#C2570C;color:#fff;border:none">Sí, es accidente · continuar</button>
+      </div>
+      <div style="margin-top:10px;border:2px solid #185FA5;border-radius:14px;padding:12px 14px;background:#EFF6FF">
+        <p style="margin:0;font-size:15px;font-weight:800;color:#0C447C">NO · Es para Folio de Seguridad</p>
+        <p style="margin:4px 0 0;font-size:13px;color:#0B2E52;line-height:1.45">Apedreamiento, parabrisas, cuerno (espejo), fascia, golpe con objeto, ventanas, pantallas, vandalismo, etc.</p>
+        <button type="button" id="filtro-seg" style="background:#185FA5;color:#fff;border:none">Llévame a Folio de Seguridad</button>
+      </div>
+    </div>
+  </div>
 </div>
 <script>
   (function(){
     var av = document.getElementById('aviso-app');
     var q = new URLSearchParams(location.search);
-    if (q.has('tomar') || q.has('directo')) { av.remove(); return; }
+    if (q.has('tomar')) { av.remove(); return; }
     document.body.style.overflow = 'hidden';
-    document.getElementById('aviso-si').onclick = function(){ av.remove(); document.body.style.overflow = ''; };
+    var verFiltro = function(){ document.getElementById('aviso-paso1').style.display = 'none'; document.getElementById('aviso-filtro').style.display = ''; };
+    // Viene de la naranja de Informe de Accidente (ya dijo "Sí"): pasa directo al filtro
+    if (q.has('directo')) verFiltro();
+    document.getElementById('aviso-si').onclick = verFiltro;
     document.getElementById('aviso-acc').onclick = function(){ location.href = 'https://samgerencia.github.io/Informe-de-Accidente/?rojo=1'; };
     document.getElementById('aviso-seg').onclick = function(){ location.href = 'https://samgerencia.github.io/Informe-para-solicitar-folio-de-seguridad/'; };
+    document.getElementById('filtro-si').onclick = function(){ av.remove(); document.body.style.overflow = ''; };
+    document.getElementById('filtro-seg').onclick = function(){ location.href = 'https://samgerencia.github.io/Informe-para-solicitar-folio-de-seguridad/'; };
   })();
 </script>
 
