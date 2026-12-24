@@ -3,7 +3,7 @@
   Reporte Preliminar de Accidente · Guarda la app en el celular para que abra sin internet.
   Al publicar una versión nueva, cambia VERSION para que los celulares la descarguen.
 */
-const VERSION = "preliminar-v4-2026-12";
+const VERSION = "preliminar-v5-2026-12";
 const LOCALES = [
   "./",
   "index.html",
