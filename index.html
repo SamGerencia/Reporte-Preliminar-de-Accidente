@@ -104,6 +104,7 @@ const { useState, useMemo, useRef, useEffect } = React;
 // URL del Apps Script de la hoja REPORTES PRELIMINARES (se pega aquí al implementar el script)
 const SHEETS_URL = "https://script.google.com/macros/s/AKfycbzvNPOqjeqF4l0R7m_Km-UNq9uW8nRByw6ZaBOJLmySg2Bg0J9Ay7QAQ4HGNFyDY5c6/exec";
 
+const URL_FOLIO_SEG = "https://samgerencia.github.io/Informe-para-solicitar-folio-de-seguridad/";
 const URL_ACCIDENTE = "https://samgerencia.github.io/Informe-de-Accidente/?directo=1";
 const TITULO = "Reporte Preliminar de Accidente";
 const LINEAS = ["ABC","Aguacaliente","Águila","Altamar","Anahuac","Centro Norte","Conexión","Costeños","Élite","Este","Frontera","Frontera (Gerencia Tamaulipas)","Frontera Este","Futura","Futura Noreste","Futura Poblanos","Golfo","Nayar","Noreste","Oriente","Pacífico Base GDL","Pacífico Base Tepic","Rápidos Cuauhtémoc","Rojo de los Altos","Tepatitlán","Valle de Guadiana"];
@@ -221,8 +222,23 @@ const pad = n => String(n).padStart(2,"0");
 const INICIAL = {
   eco:"", linea:"", lineaOtro:"", base:"",
   operador:"", claveOp1:"", celOp1:"", conOperador2:false, operador2:"", claveOp2:"", celOp2:"",
-  ubicacion:"", reporta:"", observaciones:""
+  ubicacion:"", reporta:"", observaciones:"", gravedad:"", lesionados:""
 };
+
+// ── Candado Folio de Seguridad (para quitarlo: CANDADO_ACTIVO = false) ──
+const CANDADO_ACTIVO = true;
+const PAL_FOLIO = [/\bpedrad/, /\bpiedra/, /\bapedre/, /\bparabris/, /\bcristal/, /\bvidrio/, /\bventan/, /\bespejo/,
+  /\bcuerno/, /\bfascia/, /golpe con (un )?objeto/, /\bpantalla/, /\bvandal/, /\bgraf+it/, /\bllanta/, /\bneumatic/,
+  /\bponcha/, /\brevent/, /\bmecanic/, /\bfalla/, /\bmotor\b/];
+const PAL_ANIMAL = [/\bsemovient/, /\bvaca/, /\btoro\b/, /\bcaball/, /\bburr/, /\banimal/, /\bres\b/, /\bbecerr/, /\bperr/, /\bchiv/];
+const sinAcentos = t => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function esFolioSeguridad(f) {
+  if (!CANDADO_ACTIVO) return false;
+  const t = sinAcentos(f.ubicacion + " " + f.observaciones);
+  const animal = PAL_ANIMAL.some(r => r.test(t));
+  if (animal && !(f.gravedad === "si" && f.lesionados === "si")) return true;
+  return f.gravedad === "no" && PAL_FOLIO.some(r => r.test(t));
+}
 const inputCls = "w-full rounded-xl border border-esmeralda-100 bg-white px-3.5 py-3 text-[15px] text-gray-900 placeholder-gray-400 shadow-sm focus:border-esmeralda-500 focus:outline-none focus:ring-2 focus:ring-esmeralda-500/30";
 
 const ErroresCtx = React.createContext({});
@@ -651,6 +667,7 @@ function App() {
   const [verPendientes, setVerPendientes] = useState(false);
   const [verInformes, setVerInformes] = useState(false);
   const [duplicado, setDuplicado] = useState(null);
+  const [bloqueoFolio, setBloqueoFolio] = useState(false);
   const [reenvio, setReenvio] = useState(null);
   const [enLinea, setEnLinea] = useState(navigator.onLine !== false);
   const [subiendo, setSubiendo] = useState(false);
@@ -753,9 +770,13 @@ function App() {
   if (!f.ubicacion.trim()) faltantes["5"] = "Falta la ubicación";
   if (!f.reporta.trim()) faltantes["6"] = "Escribe quién reporta";
   if (!f.observaciones.trim()) faltantes["7"] = "Escribe las observaciones";
-  if (procesandoFotos) faltantes["8"] = "Espera a que terminen de cargarse las fotografías";
-  else if (fotos.length === 0) faltantes["8"] = "Agrega al menos 1 fotografía como evidencia";
-  if (procVideo) faltantes["9"] = "Espera a que termine de procesarse el video";
+  if (CANDADO_ACTIVO) {
+    if (!f.gravedad) faltantes["8"] = "Contesta Sí o No";
+    else if (f.gravedad === "si" && !f.lesionados) faltantes["8"] = "Indica si hay personas lesionadas";
+  }
+  if (procesandoFotos) faltantes["9"] = "Espera a que terminen de cargarse las fotografías";
+  else if (fotos.length === 0) faltantes["9"] = "Agrega al menos 1 fotografía como evidencia";
+  if (procVideo) faltantes["10"] = "Espera a que termine de procesarse el video";
   const numFaltantes = Object.keys(faltantes).length;
 
   const validar = () => {
@@ -813,6 +834,7 @@ function App() {
   const guardar = async (confirmado = false) => {
     if (candado.current || guardado) { notificar("error", "Este reporte ya se guardó. Limpia el formulario para capturar uno nuevo."); return; }
     if (!validar()) return;
+    if (esFolioSeguridad(f)) { setBloqueoFolio(true); return; }
     if (!confirmado) {
       const hoy = new Date().toDateString();
       const previos = informes.filter(x => ecoClave(x.eco) === ecoClave(f.eco) && new Date(x.creado).toDateString() === hoy).sort(porFecha);
@@ -1040,7 +1062,27 @@ function App() {
             <textarea rows={5} className={inputCls + " resize-y"} placeholder="Describe lo ocurrido…" value={f.observaciones} onChange={e=>set("observaciones", e.target.value)} />
           </Campo>
 
-          <Campo n="8" label="Fotografías (obligatorio: mín. 1, máx. 3)">
+          {CANDADO_ACTIVO && (
+          <Campo n="8" label="¿Hay otro vehículo en el lugar, personas lesionadas, volcadura, salida del camino o intervino alguna autoridad?">
+            <div className="flex gap-2">
+                <button type="button" disabled={guardado} onClick={()=>{ set("gravedad", "si"); }}
+                  className={"flex-1 rounded-xl border-2 py-2.5 text-[15px] font-bold disabled:opacity-50 " + (f.gravedad === "si" ? "border-pino-800 bg-pino-800 text-white" : "border-pino-800/30 bg-white text-pino-800")}>Sí</button>
+                <button type="button" disabled={guardado} onClick={()=>{ setF(p => ({ ...p, gravedad: "no", lesionados: "" })); }}
+                  className={"flex-1 rounded-xl border-2 py-2.5 text-[15px] font-bold disabled:opacity-50 " + (f.gravedad === "no" ? "border-pino-800 bg-pino-800 text-white" : "border-pino-800/30 bg-white text-pino-800")}>No</button>
+            </div>
+            {f.gravedad === "si" && (<>
+              <p className="pt-2 text-[13px] font-semibold text-pino-900">¿Hay personas lesionadas?</p>
+              <div className="flex gap-2">
+                <button type="button" disabled={guardado} onClick={()=>{ set("lesionados", "si"); }}
+                  className={"flex-1 rounded-xl border-2 py-2.5 text-[15px] font-bold disabled:opacity-50 " + (f.lesionados === "si" ? "border-pino-800 bg-pino-800 text-white" : "border-pino-800/30 bg-white text-pino-800")}>Sí</button>
+                <button type="button" disabled={guardado} onClick={()=>{ set("lesionados", "no"); }}
+                  className={"flex-1 rounded-xl border-2 py-2.5 text-[15px] font-bold disabled:opacity-50 " + (f.lesionados === "no" ? "border-pino-800 bg-pino-800 text-white" : "border-pino-800/30 bg-white text-pino-800")}>No</button>
+              </div>
+            </>)}
+          </Campo>
+          )}
+
+          <Campo n={CANDADO_ACTIVO ? "9" : "8"} label="Fotografías (obligatorio: mín. 1, máx. 3)">
             <input ref={entradaFotos} type="file" accept="image/*" multiple className="hidden" onChange={e=>agregarFotos(e.target.files)} />
             <div className="grid grid-cols-3 gap-2">
               {fotos.map((p, i) => (
@@ -1064,7 +1106,7 @@ function App() {
             <p className="text-[11px] text-gray-400">Obligatorio: al menos 1 foto como evidencia. Tómala con la cámara o elígela de la galería. {fotos.length}/{MAX_FOTOS}</p>
           </Campo>
 
-          <Campo n="9" label="Videos (opcional: máx. 2, de 30 segundos)">
+          <Campo n={CANDADO_ACTIVO ? "10" : "9"} label="Videos (opcional: máx. 2, de 30 segundos)">
             <input ref={entradaVideos} type="file" accept="video/*" className="hidden" onChange={e=>agregarVideo(e.target.files)} />
             <div className="grid grid-cols-2 gap-2">
               {videos.map((v, i) => (
@@ -1164,6 +1206,26 @@ function App() {
               ))}
             </div>
             <button onClick={()=>setVerPendientes(false)} className="mt-4 w-full rounded-xl border border-gray-200 py-3 text-sm font-semibold text-gray-600">Recordármelo después</button>
+          </div>
+        </div>
+      )}
+
+      {bloqueoFolio && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center gap-3 px-5 py-4 text-white" style={{background:"#185FA5"}}>
+              <svg className="h-10 w-10 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+              <div>
+                <p className="text-[19px] font-extrabold leading-tight">ESTO CORRESPONDE A FOLIO DE SEGURIDAD</p>
+                <p className="mt-0.5 text-[13px] font-semibold" style={{color:"#CFE3F7"}}>Este reporte no se guardó ni se envió a los gestores</p>
+              </div>
+            </div>
+            <div className="p-4">
+              <p className="mb-2.5 text-[15px] font-bold leading-relaxed" style={{color:"#0B2E52"}}>Por lo que describes, este caso no requiere que un gestor atienda.</p>
+              <p className="mb-3.5 text-[13px] leading-relaxed text-gray-600">Captúralo en la app de <b>Folio de Seguridad</b> o regresa y corrige.</p>
+              <button type="button" onClick={()=>{ location.href = URL_FOLIO_SEG; }} className="w-full rounded-xl py-3.5 text-[15px] font-bold text-white" style={{background:"#185FA5"}}>Llévame a Folio de Seguridad</button>
+              <button type="button" onClick={()=>setBloqueoFolio(false)} className="mt-2 w-full rounded-xl border-2 bg-white py-3 text-[15px] font-bold" style={{borderColor:"#185FA5", color:"#185FA5"}}>Regresar y corregir</button>
+            </div>
           </div>
         </div>
       )}
